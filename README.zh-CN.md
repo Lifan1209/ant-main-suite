@@ -4,7 +4,7 @@
 
 本仓库连接 ANT 的两个阶段：**智能体流量采集**，以及**基于公开固定划分的 risk / scenario 分类实验**。主实验套件以 `Benchmark/data/ANT/{train,val,test}` 为唯一任务数据输入，完成 **risk 二分类、scenario 五分类 × 13 个 baseline** 的预处理、训练、预测、episode 聚合与指标汇总。模型代码取自本项目实际使用的本地适配版本；来源见 [SOURCES.md](SOURCES.md)。
 
-实验部分仍是可独立使用的最小套件，保留原模型模块，不包含 primitive、消融、超参数搜索、旧实验结果、特征缓存、数据和权重。新增的[采集源码](data_collection/README.zh-CN.md)说明上游采集环节，但**收到的采集压缩包不完整，目前无法端到端运行采集**。使用公开数据训练和评估不依赖采集代码。主实验命令均在仓库根目录执行。
+47 类行为原语实验有[单独的训练与评估入口](#行为原语训练与评估)，不通过 `suite.py` 运行。仓库不包含消融、超参数搜索、旧实验结果、特征缓存、数据和权重。新增的[采集源码](data_collection/README.zh-CN.md)说明上游采集环节，但**收到的采集压缩包不完整，目前无法端到端运行采集**。使用公开数据训练和评估不依赖采集代码。主实验命令均在仓库根目录执行。
 
 项目自有代码采用 **GPL-3.0-only**；单独发布的 ANT 数据及原创标注中作者持有的权利采用 **CC-BY-4.0**。第三方实现保留原许可，未解决的授权问题已列入[许可范围说明](LICENSING.md)和[第三方许可清单](THIRD_PARTY_LICENSES.md)，根许可证不替代这些授权。
 
@@ -60,6 +60,30 @@ python3 Benchmark/scripts/materialize_ant_message_segment_pcaps.py --ant-root Be
 小规模试跑可追加 `--splits test --max-episodes 3 --workers 1`，并另选输出目录。脚本默认匹配 `*cc_*`（`cc_dpsk`、`USA_cc_dpsk`、`cc_mimo`、`cc_xiaoai`），跳过缺少日志的 episode，保留原始划分，使用 `primitive_label_group_label` 作为标签。也支持原始的 `session_logs/<engine>/<episode>.jsonl` 目录结构。
 
 脚本按 `[当前 start_time, 下一条 start_time)` 逐包切分。为复现原始实验，最后一段仍使用 `pcap_end + 1e-9` 作为右边界；浮点舍入可能使其等于 `pcap_end`，从而排除最后一个时间戳上的包。输出包括 `manifest.json`、`segments.csv`、`segments.jsonl`，以及每个非空窗口的 PCAP。索引默认保留合成的 `__prelude__`；47 分类实验会剔除这些片段、空片段及没有可用 TCP 包的片段。本脚本仅负责切分，不包含原语训练和评估。
+
+## 行为原语训练与评估
+
+使用下文的主 Python 环境和完整切分结果（三个划分、47 个标签），不能仅用试跑的三个 episode。在新实验目录中运行一次[预处理](Benchmark/scripts/run_ant_jina_segments.py)：将片段 PCAP 转换为带方向的 TCP 相对时间序列（长度 30,720），在 `labels/` 中保存排序后的标签映射和样本索引。训练集中不足 200 条的类别使用有放回采样补至 200 条（seed 42），验证集和测试集不重采样。实际保留数量见 `audit.json`。
+
+```bash
+python3 Benchmark/scripts/run_ant_jina_segments.py prepare --segments outputs/segment_pcaps --out-dir outputs/primitive
+```
+
+训练单个模型，按验证集准确率选择最佳 checkpoint，在测试集上逐片段评估：
+
+```bash
+python3 Benchmark/scripts/run_ant_jina_segments.py worker --out-dir outputs/primitive --model AWF
+```
+
+要依次运行 DF、AWF、TikTok、VarCNN、ARES、NetCLR、TMWF、BAPM 并生成报告，将 `worker --out-dir outputs/primitive --model AWF` 换成 `launch --out-dir outputs/primitive`。默认设备为 `cuda:0`。小规模验证可追加 `--device cpu --epochs 1`，并单独准备实验目录。`launch` 跳过已完成的模型，不要在同一目录混用不同训练预算或数据版本。新训练的权重保存在 `runs/WFlib-<模型名>/`，不附带历史权重。
+
+使用[报告脚本](Benchmark/scripts/report_ant_jina_segments.py)汇总已完成的实验，无须重新训练：
+
+```bash
+python3 Benchmark/scripts/report_ant_jina_segments.py --run-root outputs/primitive
+```
+
+Markdown 报告、CSV 和图片位于 `outputs/primitive/results/`。按场景统计使用切分索引中的来源目录标签，不是 episode 级场景分类结果。
 
 ## 从采集到公开实验数据
 

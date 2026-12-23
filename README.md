@@ -4,7 +4,7 @@
 
 This repository connects two stages of the ANT workflow: **collecting agent traffic** and **evaluating risk and scenario classifiers on the released fixed splits**. The experiment suite provides preprocessing, training, prediction, episode aggregation, and metric reporting for **binary risk classification and five-class scenario classification across 13 baselines**. It uses `Benchmark/data/ANT/{train,val,test}` as its only task data input. The models are the locally adapted implementations used in the project; see [SOURCES.md](SOURCES.md).
 
-The experiment component remains a minimal, independently usable suite. It retains the original model modules and excludes primitive classification, ablations, hyperparameter search, historical results, feature caches, data, and weights. The newly included [collection sources](data_collection/README.md) document the upstream collection stage, but **the supplied collection archive is incomplete and cannot run collection end to end**. Collection is not required to train or evaluate on the released data. Run benchmark commands from this repository's root.
+The [47-class behavior primitive experiment](#behavior-primitive-training-and-evaluation) runs separately from `suite.py`. This repository excludes ablations, hyperparameter search, historical results, feature caches, data, and weights. The newly included [collection sources](data_collection/README.md) document the upstream collection stage, but **the supplied collection archive is incomplete and cannot run collection end to end**. Collection is not required to train or evaluate on the released data. Run benchmark commands from this repository's root.
 
 Original project code is **GPL-3.0-only**; the authors' rights in the separately released ANT data and original annotations are **CC-BY-4.0**. Third-party implementations retain their own terms, with unresolved permissions explicitly listed in [licensing scope](LICENSING.md) and [third-party licenses](THIRD_PARTY_LICENSES.md).
 
@@ -60,6 +60,30 @@ python3 Benchmark/scripts/materialize_ant_message_segment_pcaps.py --ant-root Be
 For a small check, append `--splits test --max-episodes 3 --workers 1` and use a different output directory. By default the script selects `*cc_*` (`cc_dpsk`, `USA_cc_dpsk`, `cc_mimo`, `cc_xiaoai`), skips episodes without logs, preserves splits, and uses `primitive_label_group_label`. It also accepts the original `session_logs/<engine>/<episode>.jsonl` layout.
 
 Packets are assigned individually to `[start_time, next_start_time)` windows. The historical final bound is `pcap_end + 1e-9`; this can round to `pcap_end` and exclude packets at the last timestamp. This behavior is retained for reproducibility. Outputs include `manifest.json`, `segments.csv`, `segments.jsonl` and one PCAP per nonempty window. The index includes synthetic `__prelude__` windows by default. The 47-class experiment excludes these, empty windows and windows without usable TCP packets. This script performs segmentation only, not training or evaluation.
+
+## Behavior primitive training and evaluation
+
+Use the main Python environment below and the full splitter output (all three splits, 47 labels), not the three-episode example. Run [prepare](Benchmark/scripts/run_ant_jina_segments.py) once in a new run directory. It converts segment PCAPs to signed TCP timestamps (30,720 positions), saves the sorted label mapping and row indices in `labels/`, and upsamples each rare training class to 200 examples with replacement (seed 42). Check `audit.json` for retained counts. Validation and test are not resampled.
+
+```bash
+python3 Benchmark/scripts/run_ant_jina_segments.py prepare --segments outputs/segment_pcaps --out-dir outputs/primitive
+```
+
+Train one model and evaluate the best validation-accuracy checkpoint on individual test segments:
+
+```bash
+python3 Benchmark/scripts/run_ant_jina_segments.py worker --out-dir outputs/primitive --model AWF
+```
+
+Use `launch --out-dir outputs/primitive` instead of `worker --out-dir outputs/primitive --model AWF` to run DF, AWF, TikTok, VarCNN, ARES, NetCLR, TMWF and BAPM sequentially and generate a report. The default device is `cuda:0`. For a smoke test, append `--device cpu --epochs 1` and use a separate preparation directory. Completed models are skipped by `launch`; do not mix budgets or datasets in one run directory. Checkpoints are saved under `runs/WFlib-<model>/`. No archived weights are bundled.
+
+[Rebuild the report](Benchmark/scripts/report_ant_jina_segments.py) from completed runs without retraining:
+
+```bash
+python3 Benchmark/scripts/report_ant_jina_segments.py --run-root outputs/primitive
+```
+
+See `outputs/primitive/results/` for Markdown, CSV tables and figures. The scenario breakdown uses the source directory labels in your segment index. It is not an episode-level benchmark.
 
 ## From collection to the released benchmark
 
